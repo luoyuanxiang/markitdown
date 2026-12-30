@@ -1,1 +1,1 @@
-"""Conversion engine and input guards."""
+"""转换引擎与输入校验守卫。"""

@@ -1,4 +1,9 @@
 <script setup lang="ts">
+/**
+ * AI 解析面板：对已有 Markdown 发起二次大模型解析，并提供渲染/源码双视图与复制下载。
+ *
+ * 通过 llm 属性接收页面临时大模型配置，解析结果以 notice 事件上报给根组件。
+ */
 import { ref, computed, watch } from 'vue'
 import { ApiError, analyzeMarkdown, type LLMOverrides } from '../api/client'
 import { renderMarkdown, downloadText, safeDownloadName } from '../utils/markdown'
@@ -23,6 +28,7 @@ const truncated = ref(false)
 const view = ref<'rendered' | 'source'>('rendered')
 const copied = ref(false)
 
+/** 原始 Markdown 变化时清空上一次解析结果，避免展示过期内容。 */
 watch(
   () => props.markdown,
   () => {
@@ -33,9 +39,12 @@ watch(
   },
 )
 
+/** 把解析结果渲染为清洗后的 HTML，用于渲染视图。 */
 const html = computed(() => renderMarkdown(content.value))
+/** 由当前文件名派生的 AI 解析结果下载文件名。 */
 const aiName = computed(() => `${safeDownloadName(props.filename.replace(/\.[^.]+$/, ''))}.ai`)
 
+/** 发起一次 AI 解析请求，成功后回填内容、模型、耗时与截断标记并上报通知。 */
 async function run() {
   if (!props.markdown || !prompt.value.trim() || busy.value) return
   busy.value = true
@@ -64,6 +73,7 @@ async function run() {
   }
 }
 
+/** 复制解析结果；剪贴板 API 不可用时降级为 textarea 选中复制。 */
 async function copy() {
   if (!content.value) return
   try {

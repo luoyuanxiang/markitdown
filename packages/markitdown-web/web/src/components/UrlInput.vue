@@ -1,4 +1,8 @@
 <script setup lang="ts">
+/**
+ * URL 转换输入区：展示出口域名白名单与启用状态，能力未开启时禁用输入。
+ */
+/** 输入值、URL 转换启用状态、出口域名白名单与禁用标记。 */
 defineProps<{
   modelValue: string
   enabled: boolean

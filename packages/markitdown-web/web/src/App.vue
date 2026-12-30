@@ -1,4 +1,10 @@
 <script setup lang="ts">
+/**
+ * 工作台根组件：串联模式切换、能力加载、转换/导出请求与结果展示。
+ *
+ * 负责持有全部页面级状态（能力描述、当前模式、文件与 URL、转换选项、
+ * 结果列表与提示条），并把事件分发给各子组件；具体请求由 api/client.ts 完成。
+ */
 import { ref, computed, onMounted, watch } from 'vue'
 import JSZip from 'jszip'
 import SiteHeader from './components/SiteHeader.vue'
@@ -25,6 +31,7 @@ import {
 } from './api/client'
 import { downloadBlob, formatBytes, safeDownloadName } from './utils/markdown'
 
+/** 页面工作模式：单文件、批量、URL 转换与反向导出。 */
 type Mode = 'file' | 'batch' | 'url' | 'export'
 
 const dark = ref(localStorage.getItem('mdw-theme') === 'dark')
@@ -51,15 +58,24 @@ const selectedFormat = ref('PDF')
 const notice = ref<{ type: 'warn' | 'error' | 'info'; message: string } | null>(null)
 const dropzoneRef = ref<InstanceType<typeof FileDropzone> | null>(null)
 
+/** 聚合当前转换档位、PDF 限额开关与大模型覆盖配置，供各转换接口复用。 */
 const options = computed<ConvertOptions>(() => ({
   profile: profile.value,
   strict_pdf: strictPdf.value,
   llm: llmOverrides.value,
 }))
+/** 当前选中的转换结果，供预览区与导出操作使用。 */
 const activeResult = computed(() => results.value[activeIndex.value] || null)
+/** 批量结果中转换成功的条目，用于 ZIP 打包下载。 */
 const okResults = computed(() => results.value.filter(r => r.status === 'ok' && r.markdown))
+/** 服务端下发的 Markdown 大小上限，未加载能力时使用 2 MB 兜底。 */
 const maxMarkdownBytes = computed(() => caps.value?.limits.max_markdown_bytes || 2 * 1024 * 1024)
+/** 反向导出输入文本的 UTF-8 字节数，用于超限判断。 */
 const exportByteSize = computed(() => new TextEncoder().encode(exportText.value).length)
+/**
+ * 提交按钮是否可用：需能力已加载且未处于请求中，
+ * 并按当前模式检查 URL、导出文本或已选文件是否满足前置条件。
+ */
 const canSubmit = computed(() => {
   if (busy.value || !caps.value) return false
   if (mode.value === 'url') return !!(url.value.trim() && caps.value.url_enabled)
@@ -67,6 +83,9 @@ const canSubmit = computed(() => {
   return files.value.length > 0
 })
 
+/**
+ * 启动时拉取能力描述；连接失败时以提示条给出错误说明。
+ */
 onMounted(async () => {
   try {
     caps.value = await fetchCapabilities()
@@ -75,6 +94,11 @@ onMounted(async () => {
   }
 })
 
+/**
+ * 切换工作模式，并清空提示与上一次的结果列表。
+ *
+ * @param next 目标工作模式。
+ */
 function selectMode(next: Mode) {
   mode.value = next
   notice.value = null
@@ -82,16 +106,31 @@ function selectMode(next: Mode) {
   activeIndex.value = 0
 }
 
+/**
+ * 记录导航中选中的格式名称，用于结果区展示。
+ *
+ * @param label 格式展示名称。
+ */
 function selectFormat(label: string) {
   selectedFormat.value = label
 }
 
+/**
+ * 从导航进入反向导出模式并滚动到工作区。
+ *
+ * @param format 目标导出格式。
+ */
 function selectExport(format: ExportFormat) {
   selectMode('export')
   exportFormat.value = format
   setTimeout(() => document.getElementById('workbench')?.scrollIntoView({ behavior: 'smooth' }), 30)
 }
 
+/**
+ * 切换转换档位；档位不可用时提示所需的服务端配置或临时密钥。
+ *
+ * @param next 目标档位。
+ */
 function selectProfile(next: ProfileName) {
   const item = caps.value?.profiles.find(p => p.name === next)
   if (item && !item.available) {
@@ -102,6 +141,7 @@ function selectProfile(next: ProfileName) {
   setTimeout(() => document.getElementById('workbench')?.scrollIntoView({ behavior: 'smooth' }), 30)
 }
 
+/** 聚焦 AI 解析视图；尚未产生转换结果时先给出提示。 */
 function focusAi() {
   if (!activeResult.value?.markdown) {
     warn('请先完成一次转换，再使用 AI 解析')
@@ -112,10 +152,22 @@ function focusAi() {
   setTimeout(() => document.getElementById('workbench')?.scrollIntoView({ behavior: 'smooth' }), 30)
 }
 
+/**
+ * 显示一条警告提示。
+ *
+ * @param message 提示文本。
+ */
 function warn(message: string) {
   notice.value = { type: 'warn', message }
 }
 
+/**
+ * 调用导出接口并触发浏览器下载，同时反馈结果或错误提示。
+ *
+ * @param markdown 待导出的 Markdown 文本。
+ * @param format 目标格式。
+ * @param filename 客户端原始文件名，用于派生下载名。
+ */
 async function performExport(markdown: string, format: ExportFormat, filename: string) {
   busy.value = true
   notice.value = null
@@ -131,12 +183,21 @@ async function performExport(markdown: string, format: ExportFormat, filename: s
   }
 }
 
+/**
+ * 把当前选中的转换结果直接导出为指定格式。
+ *
+ * @param format 目标格式。
+ */
 function exportFromResult(format: ExportFormat) {
   const md = activeResult.value?.markdown
   if (!md) return
   void performExport(md, format, activeResult.value?.filename || 'document.md')
 }
 
+/**
+ * 主提交入口：按当前模式执行导出、单文件、批量或 URL 转换，
+ * 并自动把选中结果定位到第一个成功项。
+ */
 async function run() {
   if (!canSubmit.value) return
   if (mode.value === 'export') {
@@ -168,11 +229,17 @@ async function run() {
   }
 }
 
+/**
+ * 从批量队列中选中指定结果。
+ *
+ * @param result 被点击的结果项。
+ */
 function pickResult(result: ConvertResult) {
   const index = results.value.findIndex(r => r.filename === result.filename && r.markdown === result.markdown)
   if (index >= 0) activeIndex.value = index
 }
 
+/** 把批量转换成功的 Markdown 结果打包成 ZIP 并下载，同名文件自动追加序号。 */
 async function downloadBundle() {
   if (!okResults.value.length) return
   const zip = new JSZip()

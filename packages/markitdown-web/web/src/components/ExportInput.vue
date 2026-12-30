@@ -1,4 +1,7 @@
 <script setup lang="ts">
+/**
+ * 反向导出输入区：支持粘贴或拖入 Markdown 文本、选择目标格式与文件名。
+ */
 import { computed, ref } from 'vue'
 import type { ExportFormat, ExportFormatInfo } from '../api/client'
 import { formatBytes } from '../utils/markdown'
@@ -22,9 +25,12 @@ const emit = defineEmits<{
 const fileRef = ref<HTMLInputElement | null>(null)
 const dragging = ref(false)
 
+/** 当前输入文本的 UTF-8 字节数。 */
 const byteSize = computed(() => new TextEncoder().encode(props.modelValue).length)
+/** 输入是否超过服务端下发的 Markdown 大小上限。 */
 const overLimit = computed(() => byteSize.value > props.maxBytes)
 
+/** 各导出格式的说明文案与扩展名标签，用于格式卡片展示。 */
 const formatMeta: Record<ExportFormat, { desc: string; ext: string }> = {
   pdf: { desc: 'A4 排版 · 中文与表格', ext: 'PDF' },
   docx: { desc: '标题 / 列表 / 表格', ext: 'DOCX' },
@@ -33,6 +39,11 @@ const formatMeta: Record<ExportFormat, { desc: string; ext: string }> = {
   html: { desc: '独立单文件 · 可打印', ext: 'HTML' },
 }
 
+/**
+ * 读取用户选择的 Markdown 文本文件并回填输入内容与文件名。
+ *
+ * @param file 待读取的文件；仅接受 .md / .markdown / .txt 且不超过上限。
+ */
 async function readFile(file: File) {
   if (!/\.(md|markdown|txt)$/i.test(file.name)) {
     emit('warn', '请选择 .md、.markdown 或 .txt 文件')
@@ -46,6 +57,11 @@ async function readFile(file: File) {
   emit('update:modelValue', await file.text())
 }
 
+/**
+ * 处理拖拽投放，取第一个文件交给 readFile。
+ *
+ * @param event 拖拽事件。
+ */
 function onDrop(event: DragEvent) {
   dragging.value = false
   const file = event.dataTransfer?.files?.[0]

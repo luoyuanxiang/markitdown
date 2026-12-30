@@ -1,8 +1,7 @@
-"""Request-scoped LLM endpoint validation and credential resolution.
+"""请求级大模型端点校验与凭据解析。
 
-The browser may override the LLM endpoint for a single request, so every
-override must pass an explicit host allowlist check before the server sends
-an API key to it. Nothing here writes to disk or persists credentials.
+浏览器可以为单次请求覆盖大模型端点，因此在服务端把 API Key 发往任何地址前，
+都必须经过显式主机白名单校验。本模块不写磁盘、不持久化任何凭据。
 """
 
 from __future__ import annotations
@@ -18,6 +17,7 @@ from ..config import LLM_PRESETS, SETTINGS, LLMPreset, Settings
 from ..schemas import LLMOverrides
 from .guard import WebError
 
+# 云元数据服务地址与网段，任何大模型端点都不得指向这些位置。
 _METADATA_HOSTS = frozenset(
     {"169.254.169.254", "metadata.google.internal", "metadata", "fd00:ec2::254"}
 )
@@ -29,7 +29,16 @@ _METADATA_NETWORKS = (
 
 @dataclass(frozen=True)
 class LLMConnection:
-    """Resolved, validated LLM connection for one request."""
+    """一次请求解析完成、已通过校验的大模型连接描述。
+
+    属性:
+        base_url: 归一化后的 OpenAI 兼容端点。
+        api_key: 本次请求实际使用的密钥（仅存在于内存）。
+        model: AI 文本解析使用的模型名。
+        vision_model: OCR 与图片描述使用的视觉模型名。
+        prompt: 可选的自定义提取提示词。
+        key_hash: 密钥哈希前 16 位，仅用作客户端缓存键。
+    """
 
     base_url: str | None
     api_key: str
@@ -40,8 +49,11 @@ class LLMConnection:
 
 
 def ocr_plugin_available() -> bool:
-    """Whether the in-repo markitdown-ocr plugin is installed and discoverable."""
+    """判断仓库内的 markitdown-ocr 插件是否已安装且可被发现。
 
+    返回:
+        ``find_spec("markitdown_ocr")`` 命中时返回 ``True``。
+    """
     try:
         return importlib.util.find_spec("markitdown_ocr") is not None
     except (ImportError, ValueError):
@@ -49,8 +61,14 @@ def ocr_plugin_available() -> bool:
 
 
 def normalize_host(value: str) -> str:
-    """Return a lowercase hostname without port, scheme, or trailing dot."""
+    """把任意形式的主机描述归一化为小写主机名。
 
+    参数:
+        value: 可能带协议、端口、路径或尾部点号的主机字符串。
+
+    返回:
+        去除协议、端口与尾部点号并转为小写后的主机名；无法解析时为空串。
+    """
     text = value.strip()
     if "://" not in text:
         text = "//" + text
@@ -58,6 +76,14 @@ def normalize_host(value: str) -> str:
 
 
 def _is_metadata_ip(text: str) -> bool:
+    """判断主机名或 IP 文本是否属于云元数据服务范围。
+
+    参数:
+        text: 主机名或 IP 字面量。
+
+    返回:
+        命中元数据主机集合或元数据网段时返回 ``True``。
+    """
     if text in _METADATA_HOSTS:
         return True
     try:
@@ -68,14 +94,28 @@ def _is_metadata_ip(text: str) -> bool:
 
 
 def preset_hosts() -> frozenset[str]:
-    """Hosts contributed by the provider preset table."""
+    """返回服务商预设表贡献的放行主机集合。
 
+    预设即白名单：新增厂商只需更新 ``LLM_PRESETS``，此处自动派生。
+
+    返回:
+        所有预设 ``hosts`` 的并集。
+    """
     return frozenset(host for preset in LLM_PRESETS.values() for host in preset.hosts)
 
 
 def select_preset(preset_id: str | None) -> LLMPreset | None:
-    """Resolve a preset id, rejecting unknown ids instead of silently ignoring them."""
+    """按 ID 解析预设，未知 ID 明确拒绝而非静默忽略。
 
+    参数:
+        preset_id: 请求中携带的预设 ID，可为空。
+
+    返回:
+        对应的 ``LLMPreset``；未指定时返回 ``None``。
+
+    抛出:
+        WebError: ID 不在预设表中时返回 ``LLM_PRESET_UNKNOWN``。
+    """
     if not preset_id or not preset_id.strip():
         return None
     preset = LLM_PRESETS.get(preset_id.strip())
@@ -85,8 +125,17 @@ def select_preset(preset_id: str | None) -> LLMPreset | None:
 
 
 def default_llm_hosts(settings: Settings = SETTINGS) -> frozenset[str]:
-    """Hosts allowed for LLM requests: presets + server default + explicit allowlist."""
+    """派生大模型请求允许访问的主机集合。
 
+    来源有三处：预设主机、服务端默认端点主机（未配置时取 ``api.openai.com``）、
+    以及 ``MDW_LLM_HOST_ALLOWLIST`` 显式追加的主机。
+
+    参数:
+        settings: 运行时配置。
+
+    返回:
+        归一化后的放行主机 frozenset。
+    """
     hosts: set[str] = set(preset_hosts())
     default_host = normalize_host(settings.openai_base_url) if settings.openai_base_url else "api.openai.com"
     if default_host:
@@ -99,8 +148,22 @@ def default_llm_hosts(settings: Settings = SETTINGS) -> frozenset[str]:
 
 
 def validate_llm_endpoint(base_url: str | None, settings: Settings = SETTINGS) -> str | None:
-    """Validate a user-supplied endpoint against protocol, host, and DNS rules."""
+    """按协议、主机白名单与 DNS 解析结果校验用户提供的端点。
 
+    仅比较主机名不足以防 SSRF：还要实际解析域名，拒绝解析到元数据、
+    组播、未指定或保留地址的主机，防止 DNS 重绑定绕过。
+
+    参数:
+        base_url: 待校验的端点地址，为空表示使用服务端默认端点。
+        settings: 运行时配置，提供白名单。
+
+    返回:
+        去除尾部斜杠后的地址；入参为空时返回 ``None``。
+
+    抛出:
+        WebError: 协议非法、含内嵌凭据、指向元数据、主机不在白名单、
+            DNS 无法解析或解析到保留地址时返回 ``LLM_ENDPOINT_DENIED``。
+    """
     if base_url is None or not base_url.strip():
         return None
     raw = base_url.strip()
@@ -141,8 +204,22 @@ def validate_llm_endpoint(base_url: str | None, settings: Settings = SETTINGS) -
 
 
 def resolve_llm(overrides: LLMOverrides | None, settings: Settings = SETTINGS) -> LLMConnection:
-    """Merge server defaults with per-request overrides and validate them."""
+    """合并服务端默认配置与请求级覆盖，产出已校验的连接描述。
 
+    优先级为「显式覆盖 > 预设默认值 > 服务端环境变量」；文本模型与视觉模型
+    分别解析，使 OCR 与 AI 解析可以选用不同模型。本地 Ollama 无需密钥，
+    会自动填入占位值以满足 OpenAI 客户端要求。
+
+    参数:
+        overrides: 页面提交的临时覆盖配置，可为 ``None``。
+        settings: 运行时配置，提供服务端默认值。
+
+    返回:
+        已完成端点校验的 ``LLMConnection``。
+
+    抛出:
+        WebError: 预设未知、端点被拒、缺少密钥 / 模型名或 Prompt 超长。
+    """
     preset = select_preset(overrides.preset) if overrides else None
     requested_url = (
         overrides.base_url
@@ -173,7 +250,7 @@ def resolve_llm(overrides: LLMOverrides | None, settings: Settings = SETTINGS) -
             "服务端未配置 OPENAI_API_KEY，请在页面填写临时 API Key",
             status_code=400,
         )
-    # Local providers such as Ollama accept any non-empty placeholder key.
+    # 本地 Ollama 等提供方接受任意非空占位密钥。
     api_key = api_key or "ollama"
     if not model:
         raise WebError("LLM_NOT_CONFIGURED", "未指定大模型名称", status_code=400)

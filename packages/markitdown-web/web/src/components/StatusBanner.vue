@@ -1,9 +1,14 @@
 <script setup lang="ts">
+/**
+ * 顶部状态提示条：按 warn / error / info 展示消息，并提供关闭按钮。
+ */
+/** 提示类型与消息文本。 */
 defineProps<{
   type: 'warn' | 'error' | 'info'
   message: string
 }>()
 
+/** 关闭时派发 dismiss 事件。 */
 const emit = defineEmits<{ (e: 'dismiss'): void }>()
 </script>
 

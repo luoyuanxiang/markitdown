@@ -1,4 +1,10 @@
 <script setup lang="ts">
+/**
+ * 高级选项面板：转换档位、PDF 限额开关与大模型服务商预设配置。
+ *
+ * 预设即白名单：选中卡片后自动带出端点、文本/视觉模型候选与控制台链接；
+ * 临时 API Key 只按预设 ID 存在内存 Map 中，刷新页面即清空。
+ */
 import { computed, ref } from 'vue'
 import type {
   CapabilityProfile,
@@ -23,14 +29,17 @@ const emit = defineEmits<{
   (e: 'update:llm', value: LLMOverrides): void
 }>()
 
+/** 预设卡片的分组展示顺序。 */
 const GROUP_ORDER = ['国内大厂', '聚合与海外', '本地']
 const expanded = ref(false)
 const llmOpen = ref(false)
 const activePresetId = ref(props.llm.preset || '')
-// In-memory only: keys are never written to storage and vanish on refresh.
+// 仅存内存：密钥不写入任何持久化存储，刷新页面即清空。
 const keyByPreset = ref<Record<string, string>>({})
+/** 取当前选中档位的能力描述。 */
 const current = () => props.profiles.find(p => p.name === props.modelValue)
 
+/** 按预设分组顺序整理卡片数据，未归入已知分组的收敛到「其他」。 */
 const groupedPresets = computed(() => {
   const known = GROUP_ORDER.map(group => ({
     group,
@@ -39,10 +48,14 @@ const groupedPresets = computed(() => {
   const rest = props.presets.filter(p => !GROUP_ORDER.includes(p.group))
   return [...known, ...(rest.length ? [{ group: '其他', items: rest }] : [])].filter(g => g.items.length)
 })
+/** 当前选中的服务商预设。 */
 const activePreset = computed(() => props.presets.find(p => p.id === activePresetId.value) || null)
+/** 文本模型候选：优先取预设，未选预设时回退到服务端默认模型。 */
 const textModels = computed(() => activePreset.value?.text_models || (props.llmDefaults?.model ? [props.llmDefaults.model] : []))
+/** 视觉模型候选：优先取预设，未选预设时回退到服务端默认模型。 */
 const visionModels = computed(() => activePreset.value?.vision_models || (props.llmDefaults?.model ? [props.llmDefaults.model] : []))
 
+/** 切换预设前把当前密钥按预设 ID 暂存到内存 Map。 */
 function saveCurrentKey() {
   const id = activePresetId.value
   if (!id) return
@@ -51,6 +64,11 @@ function saveCurrentKey() {
   else delete keyByPreset.value[id]
 }
 
+/**
+ * 选中服务商预设，一次性带出端点、推荐文本/视觉模型与该预设已存的临时密钥。
+ *
+ * @param preset 被选中的预设信息。
+ */
 function selectPreset(preset: LLMPresetInfo) {
   saveCurrentKey()
   activePresetId.value = preset.id
@@ -64,6 +82,12 @@ function selectPreset(preset: LLMPresetInfo) {
   })
 }
 
+/**
+ * 更新大模型覆盖配置中的某个字段；api_key 同时同步到内存 Map。
+ *
+ * @param field 待更新的字段名。
+ * @param value 字段值，空串归一化为 null。
+ */
 function setField(field: keyof LLMOverrides, value: string) {
   if (field === 'api_key' && activePresetId.value) {
     if (value) keyByPreset.value[activePresetId.value] = value
@@ -72,6 +96,7 @@ function setField(field: keyof LLMOverrides, value: string) {
   emit('update:llm', { ...props.llm, [field]: value || null })
 }
 
+/** 清空全部请求级覆盖配置与内存中的临时密钥。 */
 function clearOverrides() {
   keyByPreset.value = {}
   activePresetId.value = ''

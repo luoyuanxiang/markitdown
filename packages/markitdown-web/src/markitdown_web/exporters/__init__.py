@@ -1,1 +1,1 @@
-"""Markdown-to-document exporters (reverse conversion)."""
+"""Markdown 到各类文档的反向导出器。"""

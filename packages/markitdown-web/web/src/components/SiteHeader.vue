@@ -1,4 +1,9 @@
 <script setup lang="ts">
+/**
+ * 站点头部：主题切换与「功能 / 转换工具」两组下拉导航。
+ *
+ * 导航项通过事件派发给根组件，由根组件决定切换模式、档位或导出格式。
+ */
 import { ref, onMounted, onUnmounted } from 'vue'
 import type { ExportFormat, ProfileName } from '../api/client'
 
@@ -19,9 +24,15 @@ const emit = defineEmits<{
 const openMenu = ref<'features' | 'tools' | null>(null)
 const header = ref<HTMLElement | null>(null)
 
+/**
+ * 点击头部以外区域时收起下拉菜单。
+ *
+ * @param event 文档点击事件。
+ */
 function onDocClick(event: MouseEvent) {
   if (header.value && !header.value.contains(event.target as Node)) openMenu.value = null
 }
+/** 挂载时注册文档点击监听，卸载时移除，避免监听器泄漏。 */
 onMounted(() => document.addEventListener('click', onDocClick))
 onUnmounted(() => document.removeEventListener('click', onDocClick))
 
@@ -29,6 +40,7 @@ const primaryGroups = ['文档', '数据与表格', '网页与图片']
 const secondaryGroups = ['Markdown 工具', '导出 Markdown', '智能解析']
 const exportGroups = ['Markdown 导出']
 
+/** 导航展示名到导出格式标识的映射。 */
 const exportFormatMap: Record<string, ExportFormat> = {
   PDF: 'pdf',
   Word: 'docx',
@@ -37,12 +49,22 @@ const exportFormatMap: Record<string, ExportFormat> = {
   HTML: 'html',
 }
 
+/**
+ * 从导航选择导出格式并派发 select-export 事件。
+ *
+ * @param label 格式展示名称。
+ */
 function pickExport(label: string) {
   openMenu.value = null
   const format = exportFormatMap[label]
   if (format) emit('select-export', format)
 }
 
+/**
+ * 从导航选择功能项：按名称切换模式、档位或聚焦 AI 解析，并上报格式名称。
+ *
+ * @param label 功能项展示名称。
+ */
 function pick(label: string) {
   openMenu.value = null
   if (label === 'OCR 文字识别') {

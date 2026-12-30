@@ -1,4 +1,8 @@
 <script setup lang="ts">
+/**
+ * Markdown 结果预览：原始 Markdown / AI 解析双视图、渲染与源码切换、
+ * 复制、下载及反向导出格式条，并内嵌 AI 解析面板。
+ */
 import { ref, computed, watch } from 'vue'
 import type { ConvertResult, ExportFormat, ExportFormatInfo, LLMOverrides } from '../api/client'
 import { renderMarkdown, downloadText, formatBytes } from '../utils/markdown'
@@ -21,14 +25,20 @@ const view = ref<'rendered' | 'source'>('rendered')
 const mainView = ref<'markdown' | 'ai'>('markdown')
 const copied = ref(false)
 
+/** 结果变更时回到 Markdown 主视图；aiFocus 变化时切到 AI 解析视图。 */
 watch(() => props.result?.markdown, () => { mainView.value = 'markdown' })
 watch(() => props.aiFocus, () => { mainView.value = 'ai' })
 
+/** 清洗后的结果 HTML，用于渲染视图。 */
 const html = computed(() => renderMarkdown(props.result?.markdown || ''))
+/** 当前结果的 Markdown 文本，空结果按空串处理。 */
 const markdown = computed(() => props.result?.markdown || '')
+/** 结果字符数，用于状态栏展示。 */
 const charCount = computed(() => markdown.value.length)
+/** 结果行数，用于状态栏展示。 */
 const lineCount = computed(() => (markdown.value.match(/\n/g) || []).length + 1)
 
+/** 复制当前 Markdown；剪贴板 API 不可用时降级为 textarea 选中复制。 */
 async function copy() {
   if (!markdown.value) return
   try {

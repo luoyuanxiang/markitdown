@@ -1,7 +1,8 @@
-"""Central configuration for the MarkItDown web workbench.
+"""MarkItDown Web 工作台的集中配置。
 
-All limits and credentials are read from environment variables at import time.
-Credentials never leave the server process.
+所有限额与凭据都在模块导入时从环境变量读取一次，凭据不会离开服务端进程。
+本模块是配置常量与服务商预设的「单一真源」：能力接口、白名单派生与前端卡片
+都从这里取值，避免多处硬编码产生不一致。
 """
 
 from __future__ import annotations
@@ -13,11 +14,22 @@ from pathlib import Path
 from markitdown._archive import ArchiveLimits
 from markitdown._pdf_limits import PdfLimits
 
+# 包根目录（src/markitdown_web/config.py 向上两级即 packages/markitdown-web）。
 PACKAGE_DIR = Path(__file__).resolve().parents[2]
+# 容器通过 MDW_STATIC_DIR 指向构建产物；本地开发回退到前端 dist 目录。
 STATIC_DIR = Path(os.environ["MDW_STATIC_DIR"]) if os.environ.get("MDW_STATIC_DIR") else (PACKAGE_DIR / "web" / "dist")
 
 
 def _int_env(name: str, default: int) -> int:
+    """读取整型环境变量，缺失或非法时回退到默认值。
+
+    参数:
+        name: 环境变量名。
+        default: 变量缺失、为空或无法解析为整数时返回的默认值。
+
+    返回:
+        解析后的整数，或 ``default``。
+    """
     raw = os.environ.get(name)
     if raw is None or not raw.strip():
         return default
@@ -28,6 +40,15 @@ def _int_env(name: str, default: int) -> int:
 
 
 def _float_env(name: str, default: float) -> float:
+    """读取浮点型环境变量，缺失或非法时回退到默认值。
+
+    参数:
+        name: 环境变量名。
+        default: 变量缺失、为空或无法解析为浮点数时返回的默认值。
+
+    返回:
+        解析后的浮点数，或 ``default``。
+    """
     raw = os.environ.get(name)
     if raw is None or not raw.strip():
         return default
@@ -38,14 +59,27 @@ def _float_env(name: str, default: float) -> float:
 
 
 def _csv_env(name: str) -> tuple[str, ...]:
+    """读取逗号分隔的环境变量并归一化为小写元组。
+
+    参数:
+        name: 环境变量名。
+
+    返回:
+        去除空白、丢弃空项并转为小写后的主机名元组；变量未设置时为空元组。
+    """
     raw = os.environ.get(name, "")
     return tuple(item.strip().lower() for item in raw.split(",") if item.strip())
 
 
 @dataclass(frozen=True)
 class Settings:
-    """Runtime settings resolved once on startup."""
+    """启动时解析一次的运行时设置，之后全局只读。
 
+    限额类字段统一由环境变量注入，便于在不改代码的前提下按部署规模调整；
+    冻结 dataclass 保证运行期不会被意外改写。
+    """
+
+    # 单文件、批量、并发与超时等资源上限。
     max_file_bytes: int = _int_env("MDW_MAX_FILE_BYTES", 20 * 1024 * 1024)
     max_batch_files: int = _int_env("MDW_MAX_BATCH_FILES", 10)
     max_batch_total_bytes: int = _int_env("MDW_MAX_BATCH_TOTAL_BYTES", 50 * 1024 * 1024)
@@ -61,6 +95,7 @@ class Settings:
     llm_max_output_chars: int = _int_env("MDW_LLM_MAX_OUTPUT_CHARS", 100_000)
     llm_override_cache: int = max(1, _int_env("MDW_LLM_OVERRIDE_CACHE", 16))
 
+    # 服务端默认凭据与高级档位开关；密钥仅存在于进程内存中。
     enable_plugins: bool = os.environ.get("MDW_ENABLE_PLUGINS", "").lower() in ("1", "true", "yes")
     openai_api_key: str = os.environ.get("OPENAI_API_KEY", "")
     openai_base_url: str = os.environ.get("OPENAI_BASE_URL", "")
@@ -69,6 +104,7 @@ class Settings:
     docintel_key: str = os.environ.get("AZURE_API_KEY", "")
     cu_endpoint: str = os.environ.get("MARKITDOWN_CU_ENDPOINT", "")
 
+    # 交给核心库的归档与 PDF 限额，用于抵御 ZIP 炸弹与超大 PDF。
     archive_limits: ArchiveLimits = ArchiveLimits(
         max_member_bytes=8 * 1024 * 1024,
         max_total_bytes=32 * 1024 * 1024,
@@ -85,14 +121,21 @@ class Settings:
 
     @property
     def url_enabled(self) -> bool:
-        """URL conversion is opt-in via an explicit domain allowlist."""
+        """URL 转换是否可用。
+
+        采用显式域名白名单的「默认关闭」策略：只有配置了 MDW_URL_ALLOWLIST 才放行，
+        避免服务端被当作任意内网地址的抓取代理。
+
+        返回:
+            白名单非空时返回 ``True``。
+        """
         return bool(self.url_allowlist)
 
 
 SETTINGS = Settings()
 
-# Extensions accepted by the file entry point. Content sniffing additionally
-# rejects executables and mismatched magic headers.
+# 文件上传入口接受的扩展名。除扩展名外，内容嗅探还会拒绝可执行文件与
+# 文件头不匹配的载荷，因此该集合只是第一层过滤。
 ALLOWED_EXTENSIONS: frozenset[str] = frozenset(
     {
         ".pdf", ".docx", ".pptx", ".xlsx", ".xls", ".csv", ".tsv",
@@ -103,8 +146,7 @@ ALLOWED_EXTENSIONS: frozenset[str] = frozenset(
     }
 )
 
-# Names displayed in the UI's "supported formats" dropdown, mirroring the
-# three-column taxonomy of the MarkItDown website.
+# 前端「支持的格式」下拉中展示的名称，沿用 MarkItDown 官网的三列分类法。
 FORMAT_GROUPS: dict[str, list[str]] = {
     "文档": ["PDF", "扫描版 PDF", "EPUB", "PPT", "DOC", "Word", "TXT"],
     "数据与表格": ["表格", "Excel", "CSV", "JSON", "IPYNB"],
@@ -115,7 +157,7 @@ FORMAT_GROUPS: dict[str, list[str]] = {
     "Markdown 导出": ["PDF", "Word", "PPT", "Excel", "HTML"],
 }
 
-# Reverse conversion targets: key -> (display label, MIME type, file extension)
+# 反向导出目标：键 -> (展示名称, MIME 类型, 文件扩展名)。
 EXPORT_FORMATS: dict[str, tuple[str, str, str]] = {
     "pdf": ("PDF 文档", "application/pdf", ".pdf"),
     "docx": ("Word 文档", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", ".docx"),
@@ -127,11 +169,21 @@ EXPORT_FORMATS: dict[str, tuple[str, str, str]] = {
 
 @dataclass(frozen=True)
 class LLMPreset:
-    """One OpenAI-compatible provider preset; the single source of truth.
+    """一家 OpenAI 兼容服务商的预设，是全链路的单一真源。
 
-    ``hosts`` are derived into the outbound allowlist, ``console_url`` is the
-    only external link handed to the browser, and the first entry of each model
-    tuple is the recommended default.
+    ``hosts`` 会被派生进出站白名单，``console_url`` 是唯一交给浏览器的外链，
+    两个模型元组的首项即推荐默认值。前端卡片、能力接口与请求校验均以此为准。
+
+    属性:
+        id: 预设唯一标识，页面与请求体中使用。
+        label: 卡片上展示的厂商名称。
+        group: 分组名（国内大厂 / 聚合与海外 / 本地）。
+        base_url: OpenAI 兼容端点地址。
+        text_models: 可用于 AI 文本解析的模型候选。
+        vision_models: 可用于 OCR 与图片描述的视觉模型候选。
+        hosts: 该厂商允许访问的主机集合。
+        console_url: 控制台或 API Key 申请页地址。
+        needs_key: 是否需要 API Key；本地 Ollama 为 ``False``。
     """
 
     id: str
@@ -145,8 +197,8 @@ class LLMPreset:
     needs_key: bool = True
 
 
-# Verified against each provider's official documentation on 2026-12-30.
-# Models iterate quickly: updating a provider only requires editing this table.
+# 已逐家对照 2026-12-30 的官方文档核实端点与模型名。模型迭代较快，
+# 更新某家厂商只需改动本表，无需触碰白名单、能力接口或前端代码。
 LLM_PRESETS: dict[str, LLMPreset] = {
     item.id: item
     for item in (

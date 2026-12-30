@@ -1,4 +1,9 @@
 <script setup lang="ts">
+/**
+ * 文件拖拽/选择区：在前端做扩展名、空文件、单文件与批量总量的预校验。
+ *
+ * 服务端仍会独立执行完整校验，此处仅用于减少无效请求并即时反馈。
+ */
 import { ref, computed } from 'vue'
 import { formatBytes } from '../utils/markdown'
 
@@ -20,8 +25,15 @@ const dragging = ref(false)
 const files = ref<File[]>([])
 const input = ref<HTMLInputElement | null>(null)
 
+/** 允许扩展名的展示文案，用于拖放区提示。 */
 const extLabel = computed(() => props.allowedExtensions.join(' · ').replaceAll('.', '').toUpperCase())
 
+/**
+ * 校验并合并一批待上传文件：过滤不支持类型、空文件与超限文件，
+ * 多文件模式下按文件名与大小去重，并检查数量与总大小预算。
+ *
+ * @param filesIn 来自 input 或拖拽的文件集合。
+ */
 function accept(filesIn: FileList | File[]) {
   const incoming = Array.from(filesIn)
   const warned: string[] = []
@@ -66,28 +78,45 @@ function accept(filesIn: FileList | File[]) {
   emit('update:files', unique)
 }
 
+/**
+ * 处理拖拽投放。
+ *
+ * @param event 拖拽事件，禁用状态下直接忽略。
+ */
 function onDrop(event: DragEvent) {
   dragging.value = false
   if (props.disabled || !event.dataTransfer?.files.length) return
   accept(event.dataTransfer.files)
 }
 
+/**
+ * 处理文件选择框变更，读取后立即清空 value 以便重复选择同一文件。
+ *
+ * @param event 输入框变更事件。
+ */
 function onPick(event: Event) {
   const target = event.target as HTMLInputElement
   if (target.files) accept(target.files)
   target.value = ''
 }
 
+/**
+ * 从已选列表中移除指定位置的文件并同步给父组件。
+ *
+ * @param index 待移除项的下标。
+ */
 function remove(index: number) {
   files.value.splice(index, 1)
   emit('update:files', [...files.value])
 }
 
+/** 清空已选文件列表并同步给父组件。 */
 function clear() {
   files.value = []
   emit('update:files', [])
 }
 
+/** 向父组件暴露 clear 方法，便于切换模式或提交后重置。 */
 defineExpose({ clear })
 </script>
 

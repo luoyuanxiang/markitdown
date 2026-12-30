@@ -1,4 +1,8 @@
-"""Deterministic filename, size and content-signature guards."""
+"""确定性的文件名、大小与内容签名校验。
+
+上传入口的第一道防线：扩展名白名单、文件名净化、可执行拦截与文件头比对。
+所有判断都不依赖外部服务，失败时抛出带稳定错误码的 ``WebError``。
+"""
 
 from __future__ import annotations
 
@@ -12,24 +16,45 @@ _PATH_SEPARATORS = re.compile(r"[\\/]+")
 
 
 class WebError(Exception):
-    """Structured error returned to the browser.
+    """返回给浏览器的结构化业务错误。
 
-    Must stay a plain Exception subclass: ASGI exception handlers assign
-    ``__traceback__``, which a frozen dataclass would reject.
+    必须保持为普通 ``Exception`` 子类：ASGI 异常处理器会写入 ``__traceback__``，
+    冻结 dataclass 会因不可赋值而抛出 ``FrozenInstanceError``。
+
+    属性:
+        error_code: 机器可读的错误码。
+        message: 面向用户的错误说明。
+        status_code: HTTP 状态码，默认 400。
     """
 
     def __init__(self, error_code: str, message: str, status_code: int = 400) -> None:
+        """初始化错误对象。
+
+        参数:
+            error_code: 机器可读的错误码。
+            message: 面向用户的错误说明。
+            status_code: HTTP 状态码。
+        """
         super().__init__(message)
         self.error_code = error_code
         self.message = message
         self.status_code = status_code
 
     def __str__(self) -> str:  # pragma: no cover - display helper
+        """返回便于日志展示的 ``错误码: 说明`` 形式。"""
         return f"{self.error_code}: {self.message}"
 
 
 def sanitize_filename(raw: str) -> str:
-    """Strip directories and control characters; keep a safe display name."""
+    """剥离目录路径与控制字符，得到可安全展示的文件名。
+
+    参数:
+        raw: 客户端上传的原始文件名，可能包含路径穿越片段。
+
+    返回:
+        仅保留末段名称、去除控制字符与首尾点号、截断到 128 字符的名称；
+        空结果回退为 ``upload``。
+    """
     normalized = _PATH_SEPARATORS.sub("/", raw or "")
     name = normalized.rsplit("/", 1)[-1]
     name = _CONTROL_CHARS.sub("", name)
@@ -40,6 +65,15 @@ def sanitize_filename(raw: str) -> str:
 
 
 def _signature_ok(extension: str, data: bytes) -> bool:
+    """比对扩展名与文件头签名，防止伪装扩展名的载荷。
+
+    参数:
+        extension: 已归一化的小写扩展名。
+        data: 文件字节，仅读取前若干 KB。
+
+    返回:
+        签名匹配（或该类型无需签名校验）时返回 ``True``。
+    """
     head = data[:512]
     if extension == ".pdf":
         return head.lstrip().startswith(b"%PDF-")
@@ -60,18 +94,26 @@ def _signature_ok(extension: str, data: bytes) -> bool:
     if extension == ".mp3":
         return head.startswith(b"ID3") or head.startswith(b"\xff\xfb") or head.startswith(b"\xff\xf3")
     if extension in {".txt", ".md", ".markdown", ".csv", ".tsv", ".json", ".xml", ".yaml", ".yml", ".html", ".htm", ".rss"}:
-        # Text formats must not contain NUL bytes (binary disguised as text).
+        # 文本类不得含 NUL 字节，避免二进制内容伪装成文本。
         return b"\x00" not in data[:4096]
     return True
 
 
 def _looks_executable(data: bytes) -> bool:
+    """识别常见可执行文件格式的文件头。
+
+    参数:
+        data: 文件字节，仅检查前 512 字节。
+
+    返回:
+        命中 PE / ELF / shebang / Java class 或 Mach-O 特征时返回 ``True``。
+    """
     head = data[:512]
     return (
         head.startswith(b"MZ")           # Windows PE / EXE
         or head.startswith(b"\x7fELF")   # Linux ELF
-        or head.startswith(b"#!")        # Shell / script shebang
-        or head.startswith(b"\xca\xfe\xba\xbe")  # Java / Mach-O fat binary
+        or head.startswith(b"#!")        # Shell / 脚本 shebang
+        or head.startswith(b"\xca\xfe\xba\xbe")  # Java / Mach-O 胖二进制
     )
 
 
@@ -82,7 +124,23 @@ def validate_upload(
     *,
     max_bytes: int | None = None,
 ) -> tuple[str, str]:
-    """Validate a single uploaded file and return (safe_filename, extension)."""
+    """校验单个上传文件，返回净化后的文件名与扩展名。
+
+    校验顺序为：文件名 → 扩展名白名单 → 空文件与大小上限 → 可执行文件
+    → 文件头签名，尽早以最廉价的判断拒绝非法请求。
+
+    参数:
+        raw_filename: 客户端原始文件名。
+        data: 文件字节。
+        settings: 运行时配置，提供默认大小上限。
+        max_bytes: 覆盖本次允许的最大字节数，批量场景可单独收紧。
+
+    返回:
+        ``(安全文件名, 小写扩展名)`` 二元组。
+
+    抛出:
+        WebError: 类型不支持、为空、超限、可执行或签名不匹配时抛出对应错误码。
+    """
     filename = sanitize_filename(raw_filename)
     extension = os.path.splitext(filename)[1].lower()
 
@@ -114,7 +172,15 @@ def validate_upload(
 
 
 def validate_batch(files: list[tuple[str, bytes]], settings: Settings) -> None:
-    """Enforce batch-level count and total-size budgets."""
+    """执行批量级别的文件数量与总字节数预算校验。
+
+    参数:
+        files: ``(原始文件名, 字节内容)`` 列表。
+        settings: 运行时配置，提供数量与总大小上限。
+
+    抛出:
+        WebError: 空批次、文件过多或总大小超限时抛出对应错误码。
+    """
     if not files:
         raise WebError("EMPTY_BATCH", "请至少选择一个文件")
     if len(files) > settings.max_batch_files:

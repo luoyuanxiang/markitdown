@@ -1,12 +1,17 @@
 <script setup lang="ts">
+/**
+ * 批量转换结果队列：列出每项的文件名、大小与状态，点击可切换选中项。
+ */
 import type { ConvertResult } from '../api/client'
 import { formatBytes } from '../utils/markdown'
 
+/** 结果列表与当前选中项文件名。 */
 defineProps<{
   results: ConvertResult[]
   activeFilename: string
 }>()
 
+/** 选中某项结果时向外派发 select 事件。 */
 const emit = defineEmits<{ (e: 'select', result: ConvertResult): void }>()
 </script>
 
