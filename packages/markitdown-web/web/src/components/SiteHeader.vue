@@ -107,7 +107,7 @@ function pick(label: string) {
           </svg>
         </button>
         <a class="nav-link" href="#workbench">工作台</a>
-        <a class="nav-link" href="https://github.com/microsoft/markitdown" target="_blank" rel="noopener">GitHub</a>
+        <a class="nav-link" href="https://github.com/luoyuanxiang/markitdown" target="_blank" rel="noopener">GitHub</a>
       </nav>
 
       <div class="header-actions">
@@ -155,11 +155,11 @@ function pick(label: string) {
           </div>
           <div class="mega-col">
             <div class="mega-title">更多资源</div>
-            <a class="mega-item" href="https://github.com/microsoft/markitdown" target="_blank" rel="noopener">
+            <a class="mega-item" href="https://github.com/luoyuanxiang/markitdown" target="_blank" rel="noopener">
               <span class="mega-icon" aria-hidden="true">
                 <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="8" cy="8" r="6"/><path d="M2 8h12M8 2c2 2 2 10 0 12M8 2c-2 2-2 10 0 12"/></svg>
               </span>
-              <span>官方仓库</span>
+              <span>Fork 仓库</span>
             </a>
             <button class="mega-item" @click="pick('单文件下载')">
               <span class="mega-icon" aria-hidden="true">
