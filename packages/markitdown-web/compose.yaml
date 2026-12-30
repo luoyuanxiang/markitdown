@@ -1,0 +1,43 @@
+services:
+  markitdown-web:
+    build:
+      context: ../..
+      dockerfile: packages/markitdown-web/Dockerfile
+    image: markitdown-web:local
+    container_name: markitdown-web
+    ports:
+      - "127.0.0.1:8080:8080"
+    environment:
+      # 留空表示禁用 URL 转换；需要时填写允许的出口域名，逗号分隔
+      MDW_URL_ALLOWLIST: ""
+      MDW_MAX_CONCURRENT: "2"
+      MDW_CONVERSION_TIMEOUT: "60"
+      # 按需配置高级档位凭据（仅服务端可见）
+      # MDW_ENABLE_PLUGINS: "true"
+      # OPENAI_API_KEY: ""
+      # OPENAI_BASE_URL: "https://api.openai.com/v1"
+      # MARKITDOWN_LLM_MODEL: "gpt-4o"
+      # 页面可覆盖的大模型 endpoint 主机白名单（逗号分隔；可加入 127.0.0.1 供本地 Ollama 使用）
+      # MDW_LLM_HOST_ALLOWLIST: "127.0.0.1,localhost"
+      # MDW_LLM_TIMEOUT: "45"
+      # MDW_LLM_MAX_PROMPT_CHARS: "4000"
+      # MDW_LLM_MAX_OUTPUT_CHARS: "100000"
+      # MARKITDOWN_DOCINTEL_ENDPOINT: ""
+      # AZURE_API_KEY: ""
+      # MARKITDOWN_CU_ENDPOINT: ""
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=256m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 64
+    mem_limit: 2g
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/health')"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    restart: unless-stopped

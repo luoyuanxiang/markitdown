@@ -1,0 +1,40 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "markitdown-web"
+dynamic = ["version"]
+description = "Self-hosted web workbench for MarkItDown (in-repo local add-on)"
+requires-python = ">=3.10,<3.15"
+dependencies = [
+  "fastapi>=0.115",
+  "uvicorn[standard]>=0.30",
+  "python-multipart>=0.0.12",
+  "pydantic>=2.8",
+  "httpx>=0.27",
+  "markdown-it-py>=3.0",
+  "nh3>=0.2",
+  "beautifulsoup4>=4.12",
+  "python-docx>=1.1",
+  "python-pptx>=1.0",
+  "openpyxl>=3.1",
+  "weasyprint>=62.0",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=8.0",
+  "pytest-asyncio>=0.24",
+  "ruff>=0.6",
+]
+
+[tool.hatch.version]
+path = "../markitdown/src/markitdown/__about__.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/markitdown_web"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
